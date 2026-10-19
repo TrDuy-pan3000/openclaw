@@ -10,7 +10,8 @@ import {
 } from "@solidjs/signals";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ValueSignal } from "../board/provider-signals.ts";
-import { projectCallbackOwner, projectSource } from "./projection.ts";
+import { projectCallbackOwner } from "./callback-owner.ts";
+import { projectSource } from "./projection.ts";
 
 const disposals: Array<() => void> = [];
 afterEach(() => {
