@@ -9,8 +9,12 @@ const SAVED_TLS_FINGERPRINT = "ef".repeat(32);
 
 type LoadNodeHostConfig = typeof import("../../node-host/config.js").loadNodeHostConfig;
 
-const mocks = vi.hoisted(() => ({
-  defaultRuntime: { log: vi.fn(), error: vi.fn(), exit: vi.fn() },
+const daemonMocks = vi.hoisted(() => ({
+  defaultRuntime: {
+    log: vi.fn(),
+    error: vi.fn(),
+    exit: vi.fn(),
+  },
   loadNodeHostConfig: vi.fn<LoadNodeHostConfig>(async () => null),
   runNodeHost: vi.fn(),
   runNodeHostWorker: vi.fn(),
@@ -19,11 +23,23 @@ const mocks = vi.hoisted(() => ({
   runNodeDaemonStatus: vi.fn(),
 }));
 
-vi.mock("./daemon.js", () => mocks);
-vi.mock("../../node-host/config.js", () => ({ loadNodeHostConfig: mocks.loadNodeHostConfig }));
-vi.mock("../../node-host/runner.js", () => ({ runNodeHost: mocks.runNodeHost }));
-vi.mock("../../node-host/worker.js", () => ({ runNodeHostWorker: mocks.runNodeHostWorker }));
-vi.mock("../../runtime.js", () => ({ defaultRuntime: mocks.defaultRuntime }));
+vi.mock("./daemon.js", () => daemonMocks);
+
+vi.mock("../../node-host/config.js", () => ({
+  loadNodeHostConfig: daemonMocks.loadNodeHostConfig,
+}));
+
+vi.mock("../../node-host/runner.js", () => ({
+  runNodeHost: daemonMocks.runNodeHost,
+}));
+
+vi.mock("../../node-host/worker.js", () => ({
+  runNodeHostWorker: daemonMocks.runNodeHostWorker,
+}));
+
+vi.mock("../../runtime.js", () => ({
+  defaultRuntime: daemonMocks.defaultRuntime,
+}));
 
 async function run(args: string) {
   const program = new Command().exitOverride().configureOutput({
@@ -35,7 +51,7 @@ async function run(args: string) {
 }
 
 const expectHost = (expected: Record<string, unknown>) =>
-  expect(mocks.runNodeHost).toHaveBeenCalledWith(expect.objectContaining(expected));
+  expect(daemonMocks.runNodeHost).toHaveBeenCalledWith(expect.objectContaining(expected));
 const savedConfig = {
   version: 1 as const,
   nodeId: "node-existing",
@@ -55,17 +71,17 @@ const pairingPayload = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.loadNodeHostConfig.mockResolvedValue(null);
+  daemonMocks.loadNodeHostConfig.mockResolvedValue(null);
 });
 
 it("forwards the private worker's explicit desktop preference", async () => {
   await run("worker --desktop-sharing");
-  expect(mocks.runNodeHostWorker).toHaveBeenCalledWith({ desktopSharingEnabled: true });
+  expect(daemonMocks.runNodeHostWorker).toHaveBeenCalledWith({ desktopSharingEnabled: true });
 });
 
 it.each([
-  ["status", mocks.runNodeDaemonStatus, [{ json: true }]],
-  ["uninstall", mocks.runNodeDaemonLifecycle, ["uninstall", { json: true }]],
+  ["status", daemonMocks.runNodeDaemonStatus, [{ json: true }]],
+  ["uninstall", daemonMocks.runNodeDaemonLifecycle, ["uninstall", { json: true }]],
 ] as const)("forwards node %s --json", async (command, action, expected) => {
   await run(`${command} --json`);
   expect(action).toHaveBeenCalledWith(...expected);
@@ -77,7 +93,7 @@ it("accepts exact command allowlists before or after node install", async () => 
     "install --commands fixture.read --commands fixture.list,fixture.read",
   ]) {
     await run(args);
-    expect(mocks.runNodeDaemonInstall).toHaveBeenLastCalledWith(
+    expect(daemonMocks.runNodeDaemonInstall).toHaveBeenLastCalledWith(
       expect.objectContaining({ commands: ["fixture.list", "fixture.read"] }),
     );
   }
@@ -93,9 +109,9 @@ it.each([
   await expect(run(args)).rejects.toThrow(
     args.includes("--all-commands") ? /--all-commands.*--commands/ : /non-empty command ids/,
   );
-  expect(mocks.runNodeHost).not.toHaveBeenCalled();
-  expect(mocks.runNodeDaemonInstall).not.toHaveBeenCalled();
-  expect(mocks.loadNodeHostConfig).not.toHaveBeenCalled();
+  expect(daemonMocks.runNodeHost).not.toHaveBeenCalled();
+  expect(daemonMocks.runNodeDaemonInstall).not.toHaveBeenCalled();
+  expect(daemonMocks.loadNodeHostConfig).not.toHaveBeenCalled();
 });
 
 it("hosts worker turns only on request: --ephemeral", async () => {
@@ -107,7 +123,7 @@ it("hosts worker turns only on request: --ephemeral", async () => {
       ?.commands.find((command) => command.name() === "run")
       ?.helpInformation(),
   ).not.toContain("--ephemeral");
-  expect(mocks.runNodeDaemonInstall).not.toHaveBeenCalled();
+  expect(daemonMocks.runNodeDaemonInstall).not.toHaveBeenCalled();
 });
 
 it("allows expired pairing as a saved-token fallback", async () => {
@@ -117,7 +133,7 @@ it("allows expired pairing as a saved-token fallback", async () => {
     expiresAtMs: 1,
   });
   await run(`run --pair-if-needed ${code}`);
-  expect(mocks.defaultRuntime.error).not.toHaveBeenCalled();
+  expect(daemonMocks.defaultRuntime.error).not.toHaveBeenCalled();
   expectHost({
     gatewayHost: "paired.example",
     gatewayBootstrapToken: "expired-test-bootstrap",
@@ -154,9 +170,9 @@ it.each([
   ["--tls-fingerprint sha256:abc123", expect.stringContaining("Invalid TLS fingerprint")],
 ] as const)("rejects invalid connection flags %s before starting the host", async (args, error) => {
   await run(`run ${args}`);
-  expect(mocks.runNodeHost).not.toHaveBeenCalled();
-  expect(mocks.defaultRuntime.error).toHaveBeenCalledWith(error);
-  expect(mocks.defaultRuntime.exit).toHaveBeenCalledWith(1);
+  expect(daemonMocks.runNodeHost).not.toHaveBeenCalled();
+  expect(daemonMocks.defaultRuntime.error).toHaveBeenCalledWith(error);
+  expect(daemonMocks.defaultRuntime.exit).toHaveBeenCalledWith(1);
 });
 
 it.each([
@@ -164,7 +180,7 @@ it.each([
   { args: "--port 19002", changed: true, plaintext: false },
   { args: "--no-tls", changed: false, plaintext: true },
 ])("inherits saved TLS only for its endpoint: $args", async ({ args, changed, plaintext }) => {
-  mocks.loadNodeHostConfig.mockResolvedValue(savedConfig);
+  daemonMocks.loadNodeHostConfig.mockResolvedValue(savedConfig);
   await run(`run ${args}`);
   expectHost({
     gatewayTls: plaintext ? false : changed ? undefined : true,
